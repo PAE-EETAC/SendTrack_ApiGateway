@@ -7,7 +7,7 @@ services:
       - name: odoo-api
         protocols: [http, https]
         paths:
-          - '~^/api/(?:auth|shipments|invoices|tickets|docs|openapi\.json)(?:/|$)'
+          - '~/api/(?:auth|shipments|invoices|tickets|docs|openapi\.json)(?:/|$)'
         strip_path: false
 
   - name: delivery-route-planner
@@ -16,5 +16,5 @@ services:
       - name: delivery-route-planner
         protocols: [http, https]
         paths:
-          - '~^/delivery-route-planner(?:/|$)'
+          - '~/delivery-route-planner(?:/|$)'
         strip_path: true

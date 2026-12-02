@@ -34,7 +34,7 @@ Si un destino está caído o inaccesible, sus peticiones fallarán de forma inde
 ## Añadir un microservicio
 
 1. Añade un bloque en `services` dentro de `kong.yaml`. Usa un nombre único y una URL interna alcanzable desde Kong.
-2. Asigna un prefijo exclusivo y acótalo a un segmento completo, como `~^/shipping-pricing(?:/|$)`. Usa `strip_path: true` si la API interna espera el resto de la URL sin el prefijo. Odoo conserva sus rutas `/api/…` por compatibilidad con el portal.
+2. Asigna un prefijo exclusivo y acótalo a un segmento completo, como `~/shipping-pricing(?:/|$)`. Usa `strip_path: true` si la API interna espera el resto de la URL sin el prefijo. Odoo conserva sus rutas `/api/…` por compatibilidad con el portal.
 3. Ejecuta `kong config parse` con el comando de arriba. Aplica la configuración local con `docker compose restart kong` y comprueba la ruta nueva y las existentes.
 
 Para desplegar servicios en proyectos Compose independientes, conecta Kong y los servicios HTTP publicados por el gateway a una red Docker externa compartida y usa alias DNS únicos como destinos. En Kubernetes, usa los nombres DNS de los Services. Si hay varias réplicas de Kong en modo DB-less, entrega la misma configuración a cada réplica. El reinicio local de una instancia interrumpe brevemente el tráfico.
