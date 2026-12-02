@@ -1,0 +1,20 @@
+_format_version: "3.0"
+
+services:
+  - name: odoo-api
+    url: http://host.docker.internal:8069
+    routes:
+      - name: odoo-api
+        protocols: [http, https]
+        paths:
+          - '~^/api/(?:auth|shipments|invoices|tickets|docs|openapi\.json)(?:/|$)'
+        strip_path: false
+
+  - name: delivery-route-planner
+    url: http://host.docker.internal:8000
+    routes:
+      - name: delivery-route-planner
+        protocols: [http, https]
+        paths:
+          - '~^/delivery-route-planner(?:/|$)'
+        strip_path: true
