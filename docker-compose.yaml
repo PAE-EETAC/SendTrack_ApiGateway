@@ -8,9 +8,9 @@ services:
       KONG_ADMIN_LISTEN: "off"
       KONG_ADMIN_GUI_LISTEN: "off"
     ports:
-      - "127.0.0.1:8080:8000"
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - "127.0.0.1:${KONG_HTTP_PORT:-8080}:8000"
+    networks:
+      - sendtrack
     volumes:
       - ./kong.yaml:/config/kong.yaml:ro
     healthcheck:
@@ -19,3 +19,8 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
+
+networks:
+  sendtrack:
+    name: sendtrack-gateway
+    external: true

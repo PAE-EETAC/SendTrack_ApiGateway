@@ -1,10 +1,38 @@
 # SendTrack_ApiGateway
 
-Kong Gateway es el punto de entrada HTTP y WebSocket de SendTrack. La configuración de servicios y rutas se versiona en `kong.yaml`. Kong funciona en modo DB-less y carga ese archivo al arrancar. Docker Compose levanta solo Kong.
+Kong es la entrada HTTP y WebSocket de SendTrack. La configuración de rutas se comparte entre local y producción en `kong.yaml`. Kong funciona en modo DB-less y carga el archivo al arrancar. La API y la interfaz de administración están desactivadas.
 
-## Arranque local
+```text
+Local       Flutter / navegador ── HTTP :8080 ──► Kong :8000
+Producción  Flutter / navegador ─ HTTPS :443 ──► Kong :8443
+                                                   │
+                          red Docker sendtrack-gateway
+                                      ├── odoo:8069
+                                      └── delivery-route-planner:8000
+```
 
-Requisitos: Docker Engine o Docker Desktop y Docker Compose v2 o posterior.
+## Red y destinos
+
+Crea una vez la red externa en cada máquina. Este Compose solo arranca Kong.
+
+```bash
+docker network create sendtrack-gateway
+```
+
+Conecta los contenedores de los backends a esa red con los alias indicados. Para una prueba con contenedores existentes:
+
+```bash
+docker network connect --alias odoo sendtrack-gateway NOMBRE_CONTENEDOR_ODOO
+docker network connect --alias delivery-route-planner sendtrack-gateway NOMBRE_CONTENEDOR_FASTAPI
+```
+
+Para que la conexión sobreviva a la recreación de los contenedores, declara la red externa y los alias en sus despliegues. Odoo debe escuchar en el puerto interno `8069` y FastAPI en el `8000`, en una interfaz accesible desde la red del contenedor. La demo de FastAPI que arranca directamente en el anfitrión con `127.0.0.1` requiere desplegar FastAPI como contenedor para usar estos alias.
+
+**Para que pasar por Kong sea obligatorio**, despliega los backends sin publicar sus puertos en el anfitrión y configura las apps para apuntar a Kong. El Compose actual de Odoo publica el puerto 8069. Hay que retirar ese mapeo en su despliegue. Mantén las bases de datos en las redes privadas de sus servicios.
+
+## Local
+
+Requiere Docker Compose v2.24.4 o posterior para usar ambos modos.
 
 ```bash
 docker compose config --quiet
@@ -12,33 +40,43 @@ docker compose run --rm --no-deps kong kong config parse /config/kong.yaml
 docker compose up -d --wait
 ```
 
-El proxy escucha en `http://127.0.0.1:8080`. La interfaz y la API de administración están desactivadas.
+Usa `http://127.0.0.1:8080`. Puedes cambiar el puerto con `KONG_HTTP_PORT`. La interfaz de loopback permite el acceso desde el mismo equipo. Para clientes de otros dispositivos hace falta publicar en una interfaz alcanzable.
+
+## Producción
+
+Apunta el DNS del dominio a la máquina y habilita TCP 443. Proporciona un directorio con los archivos PEM `fullchain.pem` y `privkey.pem`, legibles por el usuario de Kong dentro del contenedor. Emite y renueva esos certificados con el mecanismo de TLS de vuestro despliegue. Tras renovarlos, reinicia Kong para que los vuelva a leer.
+
+```bash
+export KONG_TLS_DIR=/ruta/absoluta/certificados
+docker compose -f docker-compose.yaml -f docker-compose.prod.yaml config --quiet
+docker compose -f docker-compose.yaml -f docker-compose.prod.yaml up -d --wait
+```
+
+Producción sustituye el puerto local por `443` y termina TLS en Kong. Los clientes usan `https://<dominio>` y `wss://<dominio>`. Los destinos HTTP se alcanzan por la red compartida.
+
+## Rutas y comprobaciones
 
 | Petición a Kong | Petición al servicio |
 | --- | --- |
-| `GET /api/shipments/me` | Odoo, `GET /api/shipments/me` |
 | `POST /api/auth/login` | Odoo, `POST /api/auth/login` |
+| `GET /api/shipments/me` | Odoo, `GET /api/shipments/me` |
 | `GET /api/docs` | Odoo, `GET /api/docs` |
 | `GET /delivery-route-planner/health` | FastAPI, `GET /health` |
 | `WS /delivery-route-planner/ws?token=…` | FastAPI, `WS /ws?token=…` |
-
-Los destinos de desarrollo son `host.docker.internal:8069` para Odoo y `host.docker.internal:8000` para FastAPI. Arranca esos servicios por separado cuando quieras probar sus rutas. En Linux con Docker Engine, deben escuchar en una dirección accesible desde el puente de Docker. El script de demo del planificador escucha en `127.0.0.1`. Para probarlo a través de Kong, arranca FastAPI desde su directorio `backend`, en su entorno habitual, con `uvicorn app.main:aplicacion --host 0.0.0.0 --port 8000`. Este comando escucha en todas las interfaces del host.
 
 ```bash
 curl -i http://127.0.0.1:8080/delivery-route-planner/health
 curl -i http://127.0.0.1:8080/api/openapi.json
 ```
 
-Si un destino está caído o inaccesible, sus peticiones fallarán de forma independiente. Las comprobaciones de salud de Compose verifican el proceso de Kong. Los comandos anteriores comprueban además la conexión con cada servicio.
+La salud del contenedor comprueba Kong. Estas peticiones comprueban además la conexión con cada backend. La autenticación y los permisos siguen en Odoo y FastAPI. Si el frontend web se sirve desde otro origen, configura CORS para los orígenes permitidos.
 
 ## Añadir un microservicio
 
-1. Añade un bloque en `services` dentro de `kong.yaml`. Usa un nombre único y una URL interna alcanzable desde Kong.
-2. Asigna un prefijo exclusivo y acótalo a un segmento completo, como `~/shipping-pricing(?:/|$)`. Usa `strip_path: true` si la API interna espera el resto de la URL sin el prefijo. Odoo conserva sus rutas `/api/…` por compatibilidad con el portal.
-3. Ejecuta `kong config parse` con el comando de arriba. Aplica la configuración local con `docker compose restart kong` y comprueba la ruta nueva y las existentes.
+1. Conecta su contenedor a la red compartida con un alias único.
+2. Añade un bloque en `services` dentro de `kong.yaml` con su URL interna. Asigna un prefijo exclusivo, como `~/shipping-pricing(?:/|$)`. Usa `strip_path: true` si la API interna espera el resto de la URL sin el prefijo.
+3. Valida con `kong config parse`, reinicia Kong con los archivos Compose del entorno y comprueba la ruta nueva y las existentes.
 
-Para desplegar servicios en proyectos Compose independientes, conecta Kong y los servicios HTTP publicados por el gateway a una red Docker externa compartida y usa alias DNS únicos como destinos. En Kubernetes, usa los nombres DNS de los Services. Si hay varias réplicas de Kong en modo DB-less, entrega la misma configuración a cada réplica. El reinicio local de una instancia interrumpe brevemente el tráfico.
+Si despliegas varias réplicas de Kong en modo DB-less, entrega el mismo archivo a cada réplica. Kafka se conecta por su red interna de eventos.
 
-La autenticación y los permisos siguen en Odoo y en FastAPI. Kong reenvía las peticiones a esos servicios con sus contratos actuales. Si los frontends web pasan a usar el gateway desde otro origen, configura CORS según los orígenes permitidos en ese despliegue. Kafka queda en la red interna para eventos entre servicios. El backend de clientes con MariaDB, tarifas y pagos pueden obtener rutas propias conforme se integren.
-
-[Modo DB-less](https://developer.konghq.com/gateway/db-less-mode/) · [Servicios y rutas de Kong](https://developer.konghq.com/gateway/entities/route/)
+[Modo DB-less](https://developer.konghq.com/gateway/db-less-mode/) · [Rutas de Kong](https://developer.konghq.com/gateway/entities/route/)
